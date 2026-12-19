@@ -87,7 +87,7 @@ export const LEGACY_ROUTE_TO_PATH = {
   "e-demand": ROUTES.ADMIN.EDEMAND,
   "manage-e-demand": ROUTES.ADMIN.EDEMAND_MANAGE,
   "manage-e-demand-add": ROUTES.ADMIN.EDEMAND_MANAGE_ADD,
-  "manage-e-permit": ROUTES.ADMIN.EDEMAND_PERMIT,
+  "manage-e-permit": ROUTES.ADMIN.EDEMAND_MANAGE,
   "rake-management": ROUTES.ADMIN.RAKE,
   "rake-upcoming": ROUTES.ADMIN.RAKE_UPCOMING,
   "rake-offering": ROUTES.ADMIN.RAKE_OFFERING,
@@ -190,7 +190,7 @@ export function pathToLegacyRoute(pathname) {
     return legacyBase;
   }
 
-  if (pathname.startsWith("/admin/e-demand/permit")) return "manage-e-permit";
+  if (pathname.startsWith("/admin/e-demand/permit")) return "manage-e-demand";
   if (pathname.startsWith("/admin/railway/approvals")) return "railway-approvals";
   if (pathname.startsWith("/admin/railway")) return "railway-approvals";
   if (pathname.startsWith("/railway/approvals")) return "railway-approvals";

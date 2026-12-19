@@ -1025,8 +1025,8 @@ export default function Dashboard() {
 
   return (
   <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#F8FAFC] text-slate-800">
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-2 pt-1 md:px-3">
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-2.5">
+    <div className="flex h-full min-h-0 w-full flex-col gap-2">
       <header className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-bold tracking-tight text-slate-800 sm:text-xl">

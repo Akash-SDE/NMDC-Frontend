@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ClipboardList, Eye, Pencil, RefreshCw } from "lucide-react";
 import {
   fetchRakeExtractions,
   fetchRakeExtractionDetail,
@@ -10,11 +11,14 @@ import DataTablePanel, { STICKY_TABLE_HEAD_CLASS } from "../../../components/sha
 import PageFrame from "../../../components/layout/PageFrame";
 import { SortHeaderButton } from "../../../components/shared/TableSortHeader";
 import ColumnFilterRow from "../../../components/shared/ColumnFilterRow";
-import { useColumnFilters, useServerColumnFilters } from "../../../hooks/useColumnFilters";
+import { useServerColumnFilters } from "../../../hooks/useColumnFilters";
 import { ExtractionIcon } from "../../../components/icons";
-import DocumentSlotCell from "../components/DocumentSlotCell";
+import { UniformSectionCard, uniformSecondaryButtonClass } from "../../../components/shared/UniformUi";
 import RakeExtractionDetailModal from "../components/RakeExtractionDetailModal";
 import ConfirmDialog from "../../../components/shared/ConfirmDialog";
+import ExtractionFormPanel from "../components/ExtractionFormPanel";
+import DocumentStatusBadge from "../components/DocumentStatusBadge";
+import RakeStatusBadge from "../components/RakeStatusBadge";
 import {
   DOCUMENT_TYPES,
   DOC_STATUS_BADGE,
@@ -26,19 +30,19 @@ import {
   getRakeFNoteFromRow,
   validateDocumentBeforeUpload,
 } from "../utils/documentUploadValidation";
+import {
+  composeExtractionFormDetail,
+  fetchExtractionFormDetail,
+} from "../utils/extractionFormDetail";
 
 const PAGE_SIZE = 10;
 
-function RakeStatusBadge({ status }) {
-  const s = (status || RAKE_STATUS.PENDING).toUpperCase();
-  const meta = RAKE_STATUS_BADGE[s] ?? RAKE_STATUS_BADGE.PENDING;
-  return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${meta.cls}`}>
-      <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-      {meta.label}
-    </span>
-  );
-}
+const splitLayoutClass =
+  "grid min-h-0 flex-1 grid-cols-1 items-stretch gap-4 lg:grid-cols-[minmax(0,34%)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,35%)_minmax(0,1fr)]";
+const panelColumnClass = "flex min-h-0 min-w-0 flex-col";
+const panelCardClass = "flex h-full min-h-0 flex-col lg:flex-1";
+
+const DOCUMENT_COLUMN_ORDER = [DOCUMENT_TYPES.INVOICE, DOCUMENT_TYPES.RR, DOCUMENT_TYPES.RTP];
 
 const slotStatusLabel = (slot) =>
   (DOC_STATUS_BADGE[(slot?.status || "PENDING").toUpperCase()] ?? DOC_STATUS_BADGE.PENDING).label;
@@ -46,15 +50,14 @@ const slotStatusLabel = (slot) =>
 const rakeStatusLabel = (row) =>
   (RAKE_STATUS_BADGE[(row?.status || RAKE_STATUS.PENDING).toUpperCase()] ?? RAKE_STATUS_BADGE.PENDING).label;
 
-const DOCUMENT_COLUMN_ORDER = [DOCUMENT_TYPES.INVOICE, DOCUMENT_TYPES.RR, DOCUMENT_TYPES.RTP];
-
 const FILTER_COLUMNS = [
-  { key: "view", type: "none", className: "w-[72px] px-3" },
+  { key: "select", type: "none", className: "w-10 px-2" },
+  { key: "actions", type: "none", className: "w-[88px] px-3" },
   {
     key: "rake_number",
     label: "Rake",
     getValue: (row) => row.rake_number || "",
-    className: "min-w-[160px] px-4",
+    className: "min-w-[140px] px-4",
   },
   {
     key: "invoice",
@@ -62,7 +65,7 @@ const FILTER_COLUMNS = [
     type: "select",
     options: Object.values(DOC_STATUS_BADGE).map((b) => b.label),
     getValue: (row) => slotStatusLabel(row.invoice),
-    className: "min-w-[180px] px-4",
+    className: "min-w-[120px] px-4",
   },
   {
     key: "rr",
@@ -70,7 +73,7 @@ const FILTER_COLUMNS = [
     type: "select",
     options: Object.values(DOC_STATUS_BADGE).map((b) => b.label),
     getValue: (row) => slotStatusLabel(row.rr),
-    className: "min-w-[180px] px-4",
+    className: "min-w-[120px] px-4",
   },
   {
     key: "rtp",
@@ -78,7 +81,7 @@ const FILTER_COLUMNS = [
     type: "select",
     options: Object.values(DOC_STATUS_BADGE).map((b) => b.label),
     getValue: (row) => slotStatusLabel(row.rtp),
-    className: "min-w-[180px] px-4",
+    className: "min-w-[120px] px-4",
   },
   {
     key: "status",
@@ -90,6 +93,22 @@ const FILTER_COLUMNS = [
   },
 ];
 
+function SummaryTile({ label, value, tone = "slate" }) {
+  const toneClass = {
+    slate: "border-slate-200 bg-slate-50/80 text-slate-800",
+    emerald: "border-emerald-200 bg-emerald-50/80 text-emerald-900",
+    blue: "border-blue-200 bg-blue-50/80 text-blue-900",
+    amber: "border-amber-200 bg-amber-50/80 text-amber-900",
+  }[tone];
+
+  return (
+    <div className={`rounded-lg border px-3 py-2.5 ${toneClass}`}>
+      <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-0.5 text-[20px] font-extrabold leading-none tabular-nums">{value}</p>
+    </div>
+  );
+}
+
 export default function ExtractionPage() {
   const [rows, setRows] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -99,6 +118,10 @@ export default function ExtractionPage() {
   const [sortBy, setSortBy] = useState("rake_number");
   const [sortOrder, setSortOrder] = useState("asc");
   const [uploadingKey, setUploadingKey] = useState(null);
+  const [checkedRakeId, setCheckedRakeId] = useState(null);
+  const [selectedRakeId, setSelectedRakeId] = useState(null);
+  const [selectedDetail, setSelectedDetail] = useState(null);
+  const [selectedDetailLoading, setSelectedDetailLoading] = useState(false);
   const [detailRakeId, setDetailRakeId] = useState(null);
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -132,7 +155,7 @@ export default function ExtractionPage() {
     pageSize: PAGE_SIZE,
     onChange: resetPage,
   });
-  const { serverPage, serverPageSize, isFiltering, pageRows } = columnFilters;
+  const { serverPage, serverPageSize, pageRows } = columnFilters;
 
   const showToast = useCallback((msg, type = "success") => {
     setToast({ msg, type });
@@ -173,6 +196,46 @@ export default function ExtractionPage() {
     });
   }, []);
 
+  const refreshSelectedDetail = useCallback(
+    async (rakeId) => {
+      if (!rakeId) return;
+      try {
+        const listRow = rows.find((row) => row.rake_id === rakeId) ?? null;
+        const fresh = await fetchExtractionFormDetail(
+          rakeId,
+          listRow,
+          fetchRakeExtractionDetail,
+        );
+        setSelectedDetail(fresh);
+      } catch {
+        /* keep prior detail */
+      }
+    },
+    [rows],
+  );
+
+  useEffect(() => {
+    if (checkedRakeId && !rows.some((row) => row.rake_id === checkedRakeId)) {
+      setCheckedRakeId(null);
+    }
+    if (!selectedRakeId) return;
+    const listRow = rows.find((row) => row.rake_id === selectedRakeId);
+    if (!listRow) return;
+    setSelectedDetail((prev) => {
+      if (!prev) return prev;
+      return composeExtractionFormDetail(
+        {
+          ...prev,
+          invoice: listRow.invoice ?? prev.invoice,
+          rr: listRow.rr ?? prev.rr,
+          rtp: listRow.rtp ?? prev.rtp,
+          status: listRow.status ?? prev.status,
+        },
+        { listRow: prev },
+      );
+    });
+  }, [rows, selectedRakeId, checkedRakeId]);
+
   async function pollRakeUntilSettled(rakeId, documentType) {
     const maxWait = 5 * 60 * 1000;
     const start = Date.now();
@@ -188,32 +251,16 @@ export default function ExtractionPage() {
               ? "rtp"
               : "invoice";
         mergeRow(rakeId, {
-          rr: detailFresh.rr
-            ? {
-                id: detailFresh.rr.id,
-                status: detailFresh.rr.status,
-                error_message: detailFresh.rr.error_message,
-                pdf_file: detailFresh.rr.pdf_file,
-              }
-            : detailFresh.rr,
-          rtp: detailFresh.rtp
-            ? {
-                id: detailFresh.rtp.id,
-                status: detailFresh.rtp.status,
-                error_message: detailFresh.rtp.error_message,
-                pdf_file: detailFresh.rtp.pdf_file,
-              }
-            : detailFresh.rtp,
-          invoice: detailFresh.invoice
-            ? {
-                id: detailFresh.invoice.id,
-                status: detailFresh.invoice.status,
-                error_message: detailFresh.invoice.error_message,
-                pdf_file: detailFresh.invoice.pdf_file,
-              }
-            : detailFresh.invoice,
+          rr: detailFresh.rr,
+          rtp: detailFresh.rtp,
+          invoice: detailFresh.invoice,
           status: detailFresh.status,
         });
+        if (selectedRakeId === rakeId) {
+          setSelectedDetail((prev) =>
+            composeExtractionFormDetail(detailFresh, { listRow: prev }),
+          );
+        }
         const slot = detailFresh[slotKey];
         const st = slot?.status?.toUpperCase();
         if (st === "COMPLETED" || st === "FAILED") {
@@ -247,8 +294,26 @@ export default function ExtractionPage() {
             : "invoice"]: { status: "PROCESSING" },
         status: RAKE_STATUS.IN_PROGRESS,
       });
+      if (selectedRakeId === rakeId) {
+        setSelectedDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: RAKE_STATUS.IN_PROGRESS,
+                [documentType === DOCUMENT_TYPES.RR
+                  ? "rr"
+                  : documentType === DOCUMENT_TYPES.RTP
+                    ? "rtp"
+                    : "invoice"]: { status: "PROCESSING" },
+              }
+            : prev,
+        );
+      }
       showToast(`${documentType} upload started. Extracting…`);
       await pollRakeUntilSettled(rakeId, documentType);
+      if (selectedRakeId === rakeId) {
+        await refreshSelectedDetail(rakeId);
+      }
     } catch (err) {
       const msg =
         err?.response?.data?.detail ||
@@ -275,10 +340,13 @@ export default function ExtractionPage() {
       documentType === DOCUMENT_TYPES.RTP
     ) {
       let row = rows.find((r) => r.rake_id === rakeId);
+      if (selectedRakeId === rakeId && selectedDetail) {
+        row = { ...row, ...selectedDetail };
+      }
       if (documentType === DOCUMENT_TYPES.RTP && row && !getRakeFNoteFromRow(row)) {
         try {
-          const detail = await fetchRakeExtractionDetail(rakeId);
-          row = { ...row, ...detail };
+          const detailRow = await fetchRakeExtractionDetail(rakeId);
+          row = { ...row, ...detailRow };
         } catch {
           /* use list row */
         }
@@ -305,6 +373,43 @@ export default function ExtractionPage() {
     await performUpload(rakeId, documentType, file);
   }
 
+  async function selectRakeRow(rakeId, listRow = null, { syncCheckbox = true } = {}) {
+    setSelectedRakeId(rakeId);
+    if (syncCheckbox) setCheckedRakeId(rakeId);
+    setSelectedDetailLoading(true);
+    setSelectedDetail(null);
+    try {
+      const row = listRow ?? rows.find((r) => r.rake_id === rakeId) ?? null;
+      const detailData = await fetchExtractionFormDetail(
+        rakeId,
+        row,
+        fetchRakeExtractionDetail,
+      );
+      setSelectedDetail(detailData);
+    } catch {
+      showToast("Could not load rake details for the form.", "error");
+      setSelectedRakeId(null);
+      if (syncCheckbox) setCheckedRakeId(null);
+    } finally {
+      setSelectedDetailLoading(false);
+    }
+  }
+
+  function handleRowCheckbox(rakeId, checked) {
+    if (!checked) {
+      if (checkedRakeId === rakeId) setCheckedRakeId(null);
+      return;
+    }
+    const row = rows.find((r) => r.rake_id === rakeId);
+    selectRakeRow(rakeId, row);
+  }
+
+  function clearSelection() {
+    setCheckedRakeId(null);
+    setSelectedRakeId(null);
+    setSelectedDetail(null);
+  }
+
   async function openDetail(rakeId) {
     setDetailRakeId(rakeId);
     setDetailLoading(true);
@@ -327,6 +432,9 @@ export default function ExtractionPage() {
       showToast(`${documentType} re-extraction started.`);
       await pollRakeUntilSettled(detailRakeId, documentType);
       setDetail(await fetchRakeExtractionDetail(detailRakeId));
+      if (selectedRakeId === detailRakeId) {
+        await refreshSelectedDetail(detailRakeId);
+      }
       await load();
     } catch (err) {
       showToast(err?.response?.data?.detail || err?.message || "Re-extract failed.", "error");
@@ -357,157 +465,247 @@ export default function ExtractionPage() {
   return (
     <>
       <PageFrame>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 animate-fadeIn">
-        <div className="flex shrink-0 flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-[24px] sm:text-[28px] font-bold text-slate-800">eT-RR Extraction</h2>
-            <p className="mt-1 text-[14px] text-slate-500">
-              One row per rake — upload Invoice, RR, and RTP PDFs. Rows disappear once all three are uploaded.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
-            <ExtractionIcon size={16} className="text-blue-600" />
-            <span className="text-[13px] font-semibold text-slate-700">{totalCount} rakes</span>
-          </div>
-        </div>
-
-        <div className="grid shrink-0 grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            { label: "Total", value: loading ? "—" : totalCount, color: "text-slate-700", bg: "bg-slate-50 border-slate-200" },
-            { label: "Completed", value: loading ? "—" : stats.completed, color: "text-emerald-700", bg: "bg-emerald-50 border-emerald-200" },
-            { label: "In Progress", value: loading ? "—" : stats.inProgress, color: "text-blue-700", bg: "bg-blue-50 border-blue-200" },
-            { label: "Pending", value: loading ? "—" : stats.pending, color: "text-slate-600", bg: "bg-slate-50 border-slate-200" },
-          ].map(({ label, value, color, bg }) => (
-            <div key={label} className={`rounded-xl border px-4 py-3 ${bg}`}>
-              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
-              <p className={`mt-1 text-[22px] font-extrabold ${color}`}>{value}</p>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden animate-fadeIn">
+          <div className="flex shrink-0 flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[24px] sm:text-[28px] font-bold text-slate-800">eT-RR Extraction</h2>
+              <p className="mt-1 text-[14px] text-slate-500">
+                Upload RR, RTP, and Invoice PDFs per rake. Select a row to work from the left panel;
+                view extracted data from the action menu.
+              </p>
             </div>
-          ))}
-        </div>
-
-        {toast.msg ? (
-          <div
-            className={`rounded-lg border px-4 py-2.5 text-[13px] font-medium ${
-              toast.type === "error"
-                ? "border-red-200 bg-red-50 text-red-700"
-                : toast.type === "warning"
-                  ? "border-amber-200 bg-amber-50 text-amber-800"
-                  : "border-emerald-200 bg-emerald-50 text-emerald-700"
-            }`}
-          >
-            {toast.msg}
           </div>
-        ) : null}
 
-        {error ? (
-          <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3">
-            <p className="text-[13px] font-medium text-red-700">{error}</p>
-            <button type="button" onClick={load} className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-red-600">
-              Retry
-            </button>
-          </div>
-        ) : null}
-        <DataTablePanel
-          className="min-h-0 flex-1"
-          footer={
-            !loading && columnFilters.count > 0 ? (
-              <Pagination
-                embedded
-                currentPage={currentPage}
-                totalPages={columnFilters.totalPages}
-                totalCount={columnFilters.count}
-                pageSize={PAGE_SIZE}
-                onPageChange={setCurrentPage}
+          {toast.msg ? (
+            <div
+              className={`shrink-0 rounded-lg border px-4 py-2.5 text-[13px] font-medium ${
+                toast.type === "error"
+                  ? "border-red-200 bg-red-50 text-red-700"
+                  : toast.type === "warning"
+                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {toast.msg}
+            </div>
+          ) : null}
+
+          {error ? (
+            <div className="flex shrink-0 items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3">
+              <p className="text-[13px] font-medium text-red-700">{error}</p>
+              <button
+                type="button"
+                onClick={load}
+                className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-red-600"
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
+
+          <div className={splitLayoutClass}>
+            <aside className={panelColumnClass}>
+              <ExtractionFormPanel
+                className={panelCardClass}
+                selectedRakeId={selectedRakeId}
+                detail={selectedDetail}
+                detailLoading={selectedDetailLoading}
+                uploadingKey={uploadingKey}
+                fileInputsRef={fileInputsRef}
+                onClearSelection={clearSelection}
+                onTriggerUpload={triggerUpload}
+                onFileSelected={handleFileSelected}
               />
-            ) : null
-          }
-        >
-            <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-[13px]">
-              <thead className={STICKY_TABLE_HEAD_CLASS}>
-                <tr className="border-b border-slate-100 bg-slate-50/60">
-                  <th className="px-3 py-3.5 text-center text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                    View
-                  </th>
-                  <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                    <SortHeaderButton label="Rake" field="rake_number" sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
-                  </th>
-                  <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">Invoice</th>
-                  <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">RR</th>
-                  <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">RTP</th>
-                  <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                    <SortHeaderButton label="Status" field="status" sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
-                  </th>
-                </tr>
-                <ColumnFilterRow {...columnFilters.filterRowProps} rows={rows} cellClassName="py-2" />
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {loading ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-500">
-                      Loading rakes…
-                    </td>
-                  </tr>
-                ) : pageRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-16 text-center">
-                      <ExtractionIcon size={36} className="mx-auto mb-3 text-slate-300" />
-                      <p className="text-[14px] font-semibold text-slate-500">No rakes match your filters</p>
-                    </td>
-                  </tr>
-                ) : (
-                  pageRows.map((row) => (
-                    <tr key={row.rake_id} className="hover:bg-blue-50/30">
-                      <td className="px-3 py-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => openDetail(row.rake_id)}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100"
-                          title="View details"
-                        >
-                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M1 12S5 4 12 4s11 8 11 8-4 8-11 8S1 12 1 12z" />
-                            <circle cx="12" cy="12" r="3" />
-                          </svg>
-                        </button>
-                      </td>
-                      <td className="px-4 py-3 font-bold text-[#2563eb]">{row.rake_number || "—"}</td>
-                      {DOCUMENT_COLUMN_ORDER.map((docType) => {
-                        const slotKey =
-                          docType === DOCUMENT_TYPES.RR
-                            ? "rr"
-                            : docType === DOCUMENT_TYPES.RTP
-                              ? "rtp"
-                              : "invoice";
-                        const inputKey = `${row.rake_id}-${docType}`;
-                        return (
-                          <td key={docType} className="px-4 py-3 align-middle">
-                            <input
-                              ref={(el) => {
-                                fileInputsRef.current[inputKey] = el;
-                              }}
-                              type="file"
-                              accept="application/pdf"
-                              className="hidden"
-                              onChange={(e) => handleFileSelected(row.rake_id, docType, e)}
+            </aside>
+
+            <section className={panelColumnClass}>
+              <UniformSectionCard
+                className={panelCardClass}
+                leadingIcon={<ClipboardList size={18} strokeWidth={2.2} />}
+                title="Rake Wise Details"
+                subtitle="Track document status per rake. Uploads are done from the left panel."
+                rightSlot={
+                  <button
+                    type="button"
+                    onClick={load}
+                    disabled={loading}
+                    className={`${uniformSecondaryButtonClass} inline-flex h-9 items-center gap-2 px-3 text-[12px]`}
+                  >
+                    <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+                    Refresh
+                  </button>
+                }
+              >
+                <div className="flex min-h-0 flex-1 flex-col gap-3">
+                  <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+                    <SummaryTile label="Total Rakes" value={loading ? "—" : totalCount} />
+                    <SummaryTile
+                      label="Completed"
+                      value={loading ? "—" : stats.completed}
+                      tone="emerald"
+                    />
+                    <SummaryTile
+                      label="In Progress"
+                      value={loading ? "—" : stats.inProgress}
+                      tone="blue"
+                    />
+                    <SummaryTile
+                      label="Pending"
+                      value={loading ? "—" : stats.pending}
+                      tone="amber"
+                    />
+                  </div>
+
+                  <DataTablePanel
+                    className="min-h-0 flex-1 max-lg:min-h-[280px]"
+                    footer={
+                      !loading && columnFilters.count > 0 ? (
+                        <Pagination
+                          embedded
+                          currentPage={currentPage}
+                          totalPages={columnFilters.totalPages}
+                          totalCount={columnFilters.count}
+                          pageSize={PAGE_SIZE}
+                          onPageChange={setCurrentPage}
+                        />
+                      ) : null
+                    }
+                  >
+                    <table className="w-full border-separate border-spacing-0 whitespace-nowrap text-[13px]">
+                      <thead className={STICKY_TABLE_HEAD_CLASS}>
+                        <tr className="border-b border-slate-100 bg-slate-50/60">
+                          <th className="w-10 px-2 py-3.5" />
+                          <th className="px-3 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                            Action
+                          </th>
+                          <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                            <SortHeaderButton
+                              label="Rake No."
+                              field="rake_number"
+                              sortBy={sortBy}
+                              sortOrder={sortOrder}
+                              onSort={handleSort}
                             />
-                            <DocumentSlotCell
-                              slot={row[slotKey]}
-                              uploading={uploadingKey === inputKey}
-                              onUpload={() => triggerUpload(row.rake_id, docType)}
+                          </th>
+                          {DOCUMENT_COLUMN_ORDER.map((docType) => (
+                            <th
+                              key={docType}
+                              className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500"
+                            >
+                              {docType === DOCUMENT_TYPES.RR
+                                ? "RR"
+                                : docType === DOCUMENT_TYPES.RTP
+                                  ? "RTP"
+                                  : "Invoice"}
+                            </th>
+                          ))}
+                          <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
+                            <SortHeaderButton
+                              label="Status"
+                              field="status"
+                              sortBy={sortBy}
+                              sortOrder={sortOrder}
+                              onSort={handleSort}
                             />
-                          </td>
-                        );
-                      })}
-                      <td className="px-4 py-3">
-                        <RakeStatusBadge status={row.status} />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-        </DataTablePanel>
-      </div>
+                          </th>
+                        </tr>
+                        <ColumnFilterRow {...columnFilters.filterRowProps} rows={rows} cellClassName="py-2" />
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {loading ? (
+                          <tr>
+                            <td colSpan={8} className="py-12 text-center text-slate-500">
+                              Loading rakes…
+                            </td>
+                          </tr>
+                        ) : pageRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-16 text-center">
+                              <ExtractionIcon size={36} className="mx-auto mb-3 text-slate-300" />
+                              <p className="text-[14px] font-semibold text-slate-500">
+                                No rakes match your filters
+                              </p>
+                            </td>
+                          </tr>
+                        ) : (
+                          pageRows.map((row) => {
+                            const rowActive = selectedRakeId === row.rake_id;
+                            const checked = checkedRakeId === row.rake_id;
+                            return (
+                              <tr
+                                key={row.rake_id}
+                                className={`transition-colors hover:bg-blue-50/30 ${
+                                  rowActive ? "bg-amber-50/50" : ""
+                                }`}
+                              >
+                                <td className="w-10 px-2 py-3">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(event) =>
+                                      handleRowCheckbox(row.rake_id, event.target.checked)
+                                    }
+                                    className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                                    aria-label={`Select rake ${row.rake_number}`}
+                                  />
+                                </td>
+                                <td className="px-3 py-3">
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => selectRakeRow(row.rake_id, row)}
+                                      className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                                        rowActive
+                                          ? "border-blue-300 bg-blue-50 text-blue-700"
+                                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                      }`}
+                                      title="Edit / upload documents"
+                                      aria-label={`Edit rake ${row.rake_number}`}
+                                    >
+                                      <Pencil size={15} strokeWidth={2.2} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openDetail(row.rake_id)}
+                                      className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50"
+                                      title="View extracted data"
+                                      aria-label={`View rake ${row.rake_number}`}
+                                    >
+                                      <Eye size={15} strokeWidth={2.2} />
+                                    </button>
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 font-bold text-[#2563eb]">
+                                  {row.rake_number || "—"}
+                                </td>
+                                {DOCUMENT_COLUMN_ORDER.map((docType) => {
+                                  const slotKey =
+                                    docType === DOCUMENT_TYPES.RR
+                                      ? "rr"
+                                      : docType === DOCUMENT_TYPES.RTP
+                                        ? "rtp"
+                                        : "invoice";
+                                  return (
+                                    <td key={docType} className="px-4 py-3 align-middle">
+                                      <DocumentStatusBadge status={row[slotKey]?.status} />
+                                    </td>
+                                  );
+                                })}
+                                <td className="px-4 py-3">
+                                  <RakeStatusBadge status={row.status} />
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </DataTablePanel>
+                </div>
+              </UniformSectionCard>
+            </section>
+          </div>
+        </div>
       </PageFrame>
 
       {detailRakeId ? (

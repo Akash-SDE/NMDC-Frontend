@@ -186,8 +186,8 @@ export default function Header({ onMenuClick, compact = false }) {
           <button
             type="button"
             onClick={onMenuClick}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 lg:hidden"
-            aria-label="Open sidebar"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 md:hidden"
+            aria-label="Open navigation menu"
           >
             <MenuIcon size={18} />
           </button>

@@ -1,7 +1,8 @@
 import { useCallback, useState } from "react";
 import { useLocation } from "react-router-dom";
-import Sidebar from "./Sidebar";
 import Header from "./Header";
+import TopNav from "./TopNav";
+import MobileNavDrawer from "./MobileNavDrawer";
 import AppBreadcrumb from "./AppBreadcrumb";
 import { ROUTES } from "../../constants/routes";
 
@@ -10,45 +11,28 @@ export default function Layout({ children }) {
   const isOperationsCockpit = location.pathname.startsWith(ROUTES.ADMIN.OPERATIONS_COCKPIT);
   const isDailyOverview = location.pathname === ROUTES.ADMIN.DASHBOARD;
   const isDashboardArea = isOperationsCockpit || isDailyOverview;
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  const handleCloseSidebar = useCallback(() => setSidebarOpen(false), []);
-  const handleOpenSidebar = useCallback(() => setSidebarOpen(true), []);
-  const handleToggleCollapse = useCallback(
-    () => setSidebarCollapsed((prev) => !prev),
-    [],
-  );
+  const handleCloseMobileNav = useCallback(() => setMobileNavOpen(false), []);
+  const handleOpenMobileNav = useCallback(() => setMobileNavOpen(true), []);
 
   return (
-    <div className="flex h-dvh max-h-dvh min-h-0 w-full overflow-hidden bg-[#f3f5f8]">
-      {/* Mobile overlay */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm lg:hidden"
-          onClick={handleCloseSidebar}
-          aria-hidden="true"
-        />
-      )}
+    <div className="flex h-dvh max-h-dvh min-h-0 w-full flex-col overflow-hidden bg-[#f3f5f8]">
+      <MobileNavDrawer isOpen={mobileNavOpen} onClose={handleCloseMobileNav} />
 
-      {/* Sidebar */}
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={handleCloseSidebar}
-        isCollapsed={sidebarCollapsed}
-        onToggleCollapse={handleToggleCollapse}
-      />
-
-      {/* Main content area */}
-      <div
-        className={`flex min-h-0 flex-1 min-w-0 flex-col overflow-hidden transition-[padding] duration-300 ${
-          sidebarCollapsed ? "lg:pl-20" : "lg:pl-61.5"
-        }`}
-      >
-        <Header onMenuClick={handleOpenSidebar} compact={!isDashboardArea} />
-        <div className="shrink-0 px-2 pt-1 pb-0 sm:px-3">
-          <AppBreadcrumb compact />
+      <div className="relative z-30 shrink-0 border-b border-slate-200/80 bg-[#f3f5f8] shadow-sm">
+        <Header onMenuClick={handleOpenMobileNav} compact={isDashboardArea} />
+        <div className="hidden border-t border-slate-200/70 bg-white/95 md:block">
+          <TopNav />
         </div>
+      </div>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {!isDashboardArea ? (
+          <div className="shrink-0 px-2 pt-1 pb-0 sm:px-3">
+            <AppBreadcrumb compact />
+          </div>
+        ) : null}
         <main
           className={
             isDashboardArea

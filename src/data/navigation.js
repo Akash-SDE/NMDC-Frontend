@@ -19,19 +19,9 @@ const adminSidebarSections = [
         ],
       },
       {
-        id: "e-demand",
-        label: "E-Demand",
+        id: "manage-e-demand",
+        label: "Pre-Loading",
         icon: "demand",
-        children: [
-          {
-            id: "manage-e-demand",
-            label: "Manage E-Demand",
-          },
-          {
-            id: "manage-e-permit",
-            label: "Manage E-Permit",
-          },
-        ],
       },
       {
         id: "rake-management",
@@ -50,7 +40,7 @@ const adminSidebarSections = [
       },
       {
         id: "railway-approvals",
-        label: "Railway Approvals",
+        label: "Post-Loading",
         icon: "rake",
       },
       {

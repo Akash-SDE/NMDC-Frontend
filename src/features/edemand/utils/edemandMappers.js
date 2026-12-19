@@ -3,26 +3,49 @@ export const SALES_TYPE_OPTIONS = [
   { id: 10, label: "AUCTION" },
 ];
 
+/** Dispatched (API status code 5). Legacy records may still use `Approved` / `Active` descriptions. */
 export const EDEMAND_STATUS = {
-  APPROVED: 5,
+  DISPATCHED: 5,
   PENDING: 10,
   CANCELLED: 50,
 };
 
+/** @deprecated Use EDEMAND_STATUS.DISPATCHED — same persisted API value. */
+export const EDEMAND_STATUS_APPROVED_LEGACY = EDEMAND_STATUS.DISPATCHED;
+
 export const EDEMAND_STATUS_OPTIONS = [
-  { id: EDEMAND_STATUS.APPROVED, label: "Approved" },
+  { id: EDEMAND_STATUS.DISPATCHED, label: "Dispatched" },
   { id: EDEMAND_STATUS.PENDING, label: "Pending" },
 ];
 
+const DISPATCHED_ALIASES = new Set(["approved", "active", "dispatched"]);
+
+export function normalizeEDemandStatusLabel(label, statusCode) {
+  const trimmed = String(label ?? "").trim();
+  if (!trimmed) {
+    return statusCode === EDEMAND_STATUS.PENDING
+      ? "Pending"
+      : statusCode === EDEMAND_STATUS.CANCELLED
+        ? "Cancelled"
+        : "Dispatched";
+  }
+  if (DISPATCHED_ALIASES.has(trimmed.toLowerCase())) {
+    return "Dispatched";
+  }
+  return trimmed;
+}
+
 export function getEDemandStatusMeta(row) {
-  const code = row?.status ?? EDEMAND_STATUS.APPROVED;
-  const label =
+  const code = row?.status ?? EDEMAND_STATUS.DISPATCHED;
+  const rawLabel =
     row?.statusDescription ||
     (code === EDEMAND_STATUS.PENDING
       ? "Pending"
       : code === EDEMAND_STATUS.CANCELLED
         ? "Cancelled"
-        : "Approved");
+        : "Dispatched");
+  const label = normalizeEDemandStatusLabel(rawLabel, code);
+
   if (code === EDEMAND_STATUS.PENDING) {
     return {
       label,
@@ -38,7 +61,7 @@ export function getEDemandStatusMeta(row) {
     };
   }
   return {
-    label: label === "Active" ? "Approved" : label,
+    label,
     badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
     dotClass: "bg-emerald-500",
   };
@@ -57,8 +80,9 @@ export function mapEDemand(dto) {
     oreTypeId: dto.oretype ?? null,
     salesType: dto.sales_type_name || "",
     salesTypeId: dto.sales_type ?? null,
-    status: dto.status ?? EDEMAND_STATUS.APPROVED,
+    status: dto.status ?? EDEMAND_STATUS.DISPATCHED,
     statusDescription: dto.status_description || "",
+    remarks: dto.remarks ?? "",
     createdAt: dto.created_on || null,
     updatedAt: dto.modified_on || null,
   };
@@ -67,7 +91,7 @@ export function mapEDemand(dto) {
 export function eDemandFormToApi(form) {
   const status = Number(form.status);
   const safeStatus =
-    status === EDEMAND_STATUS.PENDING ? EDEMAND_STATUS.PENDING : EDEMAND_STATUS.APPROVED;
+    status === EDEMAND_STATUS.PENDING ? EDEMAND_STATUS.PENDING : EDEMAND_STATUS.DISPATCHED;
   return {
     fnote: String(form.fNote || "").trim() || null,
     demand_date: form.date,
@@ -76,6 +100,7 @@ export function eDemandFormToApi(form) {
     oretype: Number(form.oreType),
     sales_type: Number(form.salesType),
     status: safeStatus,
+    remarks: String(form.remarks ?? "").trim(),
   };
 }
 
@@ -88,7 +113,8 @@ export function eDemandToForm(row) {
     destination: asValue(row.destinationId),
     oreType: asValue(row.oreTypeId),
     salesType: asValue(row.salesTypeId),
-    status: asValue(row.status ?? EDEMAND_STATUS.APPROVED),
+    status: asValue(row.status ?? EDEMAND_STATUS.DISPATCHED),
+    remarks: row.remarks || "",
   };
 }
 

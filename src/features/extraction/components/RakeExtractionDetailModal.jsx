@@ -60,7 +60,7 @@ function DocumentSlidePanel({ slide, record, onReprocess, reprocessingType }) {
       <div className="flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/80 px-6 text-center">
         <p className="text-[14px] font-semibold text-slate-600">{slide.label} not uploaded</p>
         <p className="mt-1 max-w-sm text-[12px] text-slate-500">
-          Upload a PDF from the {slide.label} column on the extraction table to extract data here.
+          Upload a PDF from the left Enter Rake Documents panel to extract data here.
         </p>
         <Badge map={DOC_STATUS_BADGE} status="PENDING" />
       </div>

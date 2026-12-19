@@ -18,17 +18,35 @@ export function UniformFormField({ label, children }) {
   );
 }
 
-export function UniformSectionCard({ title, subtitle, children, rightSlot }) {
+export function UniformSectionCard({
+  title,
+  subtitle,
+  children,
+  rightSlot,
+  leadingIcon = null,
+  className = "",
+}) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+    <section
+      className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 ${className}`}
+    >
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-        <div>
-          <h3 className="text-[17px] font-extrabold tracking-tight text-[#102a57]">{title}</h3>
-          {subtitle ? <p className="mt-1 text-[12px] font-medium text-slate-500">{subtitle}</p> : null}
+        <div className="flex min-w-0 items-start gap-3">
+          {leadingIcon ? (
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-blue-700">
+              {leadingIcon}
+            </span>
+          ) : null}
+          <div className="min-w-0">
+            <h3 className="text-[17px] font-extrabold tracking-tight text-[#102a57]">{title}</h3>
+            {subtitle ? (
+              <p className="mt-1 text-[12px] font-medium text-slate-500">{subtitle}</p>
+            ) : null}
+          </div>
         </div>
-        {rightSlot ? <div>{rightSlot}</div> : null}
+        {rightSlot ? <div className="shrink-0">{rightSlot}</div> : null}
       </div>
-      {children}
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </section>
   );
 }

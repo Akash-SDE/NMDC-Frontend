@@ -2,8 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   eDemandFormToApi,
   eDemandToForm,
+  getEDemandStatusMeta,
   mapEDemand,
   mapEPermit,
+  normalizeEDemandStatusLabel,
 } from "../features/edemand/utils/edemandMappers";
 import {
   mapReportDelay,
@@ -51,6 +53,8 @@ describe("E-Demand mappers", () => {
       destination: "2",
       oreType: "3",
       salesType: "10",
+      status: "5",
+      remarks: "",
     });
     expect(eDemandFormToApi(form)).toEqual({
       fnote: "FN-2609-01",
@@ -59,7 +63,17 @@ describe("E-Demand mappers", () => {
       destination: 2,
       oretype: 3,
       sales_type: 10,
+      status: 5,
+      remarks: "",
     });
+  });
+
+  it("shows Dispatched for legacy Approved/Active status text", () => {
+    expect(normalizeEDemandStatusLabel("Approved", 5)).toBe("Dispatched");
+    expect(normalizeEDemandStatusLabel("Active", 5)).toBe("Dispatched");
+    expect(
+      getEDemandStatusMeta({ status: 5, statusDescription: "Approved" }).label,
+    ).toBe("Dispatched");
   });
 
   it("sends a blank F-Note as null so the backend can assign one", () => {

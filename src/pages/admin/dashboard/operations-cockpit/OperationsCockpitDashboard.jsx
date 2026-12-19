@@ -483,8 +483,8 @@ export default function OperationsCockpitDashboard({ showHeader = true }) {
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#eef2f7] text-slate-800">
       {showHeader && <TopBar />}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pb-2 pt-1 md:px-3">
-        <div className="mx-auto flex w-full max-w-[1800px] flex-col gap-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-2 sm:p-2.5">
+        <div className="flex w-full min-w-0 flex-col gap-2">
           {status === "failed" && !bundle.isDemo ? (
             <ApiErrorState error={error} message="Could not load live cockpit data." onRetry={reload} />
           ) : null}

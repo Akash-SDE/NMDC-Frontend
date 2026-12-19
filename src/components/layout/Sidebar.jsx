@@ -85,7 +85,7 @@ function CollapsedTooltip({ label, variant = "item" }) {
   );
 }
 
-/* ── Sidebar ─────────────────────────────────────────────────────── */
+/* ── Sidebar (legacy) — admin shell uses TopNav + MobileNavDrawer in Layout.jsx */
 
 export default function Sidebar({
   isOpen,
