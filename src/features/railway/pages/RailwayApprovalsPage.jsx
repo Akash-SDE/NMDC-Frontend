@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { useSearchParams } from "react-router-dom";
-import { RefreshCw } from "lucide-react";
+import { Eye, History, Mail, RefreshCw } from "lucide-react";
 import PageFrame from "../../../components/layout/PageFrame";
 import ConfirmDialog from "../../../components/shared/ConfirmDialog";
 import Pagination from "../../../components/shared/Pagination";
-import DataTablePanel, { STICKY_TABLE_HEAD_CLASS } from "../../../components/shared/DataTablePanel";
+import DataTablePanel from "../../../components/shared/DataTablePanel";
 import { ADMIN_DATA_TABLE_CLASS } from "../../../components/shared/tableDensity";
 import { useClientPagination } from "../../../hooks/useClientPagination";
 import { useColumnFilters } from "../../../hooks/useColumnFilters";
-import ColumnFilterRow from "../../../components/shared/ColumnFilterRow";
+import { ApprovalTrackerModal } from "../../../components/common/ApprovalTracker";
 import {
   UniformFormField,
   UniformSectionCard,
@@ -59,7 +59,16 @@ import {
   canUserReviewDepartment,
 } from "../../../utils/approvalUtils";
 import RailwayApprovalStageCell from "../components/RailwayApprovalStageCell";
+import PostLoadingFilterBar from "../components/PostLoadingFilterBar";
+import PostLoadingSummaryCards from "../components/PostLoadingSummaryCards";
 import NmdcRailwayChecksPanel from "../components/NmdcRailwayChecksPanel";
+import {
+  POST_LOADING_STAGE_COLUMNS,
+  getPostLoadingCurrentHolder,
+  getPostLoadingLastStatusChange,
+  getPostLoadingOverallStatusTone,
+  summarizePostLoadingQueue,
+} from "../utils/postLoadingPresentation";
 import { formatDateTimeForTable, getLocalDateTimeValue } from "../../../utils/dateUtils";
 import { sendRailwayApprovalMemo } from "../../../services/railwayApprovalService";
 import {
@@ -68,16 +77,26 @@ import {
 } from "../utils/railwayApprovalMemo";
 import { markNmdcMemoSent, readNmdcMemoSentFlags } from "../utils/nmdcMemoStorage";
 
-const STAGE_COLUMNS = [
-  { id: APPROVAL_DEPARTMENTS.OPERATIONS, label: "Railway Operations" },
-  { id: APPROVAL_DEPARTMENTS.CW, label: "C&W Check" },
-  { id: APPROVAL_DEPARTMENTS.COMMERCIAL, label: "Commercial Check" },
-];
+const QUEUE_TABLE_COL_SPAN = 12;
+
+/** Sticky header; do not use shared sticky class here (it paints th slate-50 and hides white-on-blue labels). */
+const POST_LOADING_TABLE_HEAD_CLASS =
+  "sticky top-0 z-20 shadow-[0_2px_0_0_rgba(11,45,107,0.35)] [&>tr:first-child_th]:!bg-[#0f3d8c] [&>tr:nth-child(2)_th]:!bg-[#15408f]";
+
+const OVERALL_STATUS_PILL_CLASS = {
+  done: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  rejected: "border-rose-200 bg-rose-50 text-rose-800",
+  operations: "border-violet-200 bg-violet-50 text-violet-800",
+  cw: "border-amber-200 bg-amber-50 text-amber-900",
+  commercial: "border-amber-200 bg-amber-50 text-amber-900",
+  nmdc: "border-cyan-200 bg-cyan-50 text-cyan-900",
+  default: "border-slate-200 bg-slate-50 text-slate-700",
+};
 
 function buildQueueFilterColumns() {
   return [
     { key: "rakeNumber", label: "Rake Number" },
-    ...STAGE_COLUMNS.map((col) => ({
+    ...POST_LOADING_STAGE_COLUMNS.map((col) => ({
       key: col.id,
       label: col.label,
       type: "select",
@@ -91,19 +110,6 @@ function buildQueueFilterColumns() {
       },
     })),
     {
-      key: "nmdc",
-      label: "NMDC Check",
-      type: "select",
-      getValue: (approval) => {
-        const presentation = getDepartmentStepPresentation(approval, APPROVAL_DEPARTMENTS.NMDC);
-        if (presentation === "complete") return "Complete";
-        if (presentation === "rejected") return "Rejected";
-        if (presentation === "not_required") return "Not Required";
-        if (presentation === "actionable") return "Pending";
-        return "Pending";
-      },
-    },
-    {
       key: "overallStatus",
       label: "Overall Status",
       type: "select",
@@ -113,8 +119,7 @@ function buildQueueFilterColumns() {
 }
 
 function rowIsActionableForUser(approval, { ownDepartment, isAdminProxy }) {
-  const columns = [...STAGE_COLUMNS, { id: APPROVAL_DEPARTMENTS.NMDC }];
-  return columns.some((col) =>
+  return POST_LOADING_STAGE_COLUMNS.some((col) =>
     canUserReviewDepartment(approval, col.id, { userDepartment: ownDepartment, isAdminProxy }),
   );
 }
@@ -188,6 +193,7 @@ export default function RailwayApprovalsPage() {
   const [memoPreviewOpen, setMemoPreviewOpen] = useState(false);
   const [memoPreviewText, setMemoPreviewText] = useState("");
   const [memoSending, setMemoSending] = useState(false);
+  const [trackerApproval, setTrackerApproval] = useState(null);
 
   const reloadLoadingItems = useCallback(
     () =>
@@ -233,6 +239,11 @@ export default function RailwayApprovalsPage() {
     reloadLoadingItems();
   }, [dispatch, reloadLoadingItems]);
 
+  const summaryCounts = useMemo(
+    () => summarizePostLoadingQueue(visibleQueueItems),
+    [visibleQueueItems],
+  );
+
   const openApproval = useCallback(async (approval, preferredDepartment = null) => {
     const pendingDepartment = getPendingDepartmentForApproval(approval, preferredDepartment);
     if (!pendingDepartment) return;
@@ -263,6 +274,23 @@ export default function RailwayApprovalsPage() {
       setInspectionForm(buildDepartmentInspectionFromManifest(pendingDepartment, fallbackManifest));
     }
   }, []);
+
+  const openRowReview = useCallback(
+    (approval) => {
+      const department = getPendingDepartmentForApproval(approval);
+      if (!department) return;
+      if (
+        !canUserReviewDepartment(approval, department, {
+          userDepartment: ownDepartment,
+          isAdminProxy,
+        })
+      ) {
+        return;
+      }
+      openApproval(approval, department);
+    },
+    [isAdminProxy, openApproval, ownDepartment],
+  );
 
   function syncInspectionFromManifest(manifest, department = reviewDepartment) {
     if (!manifest || !department) return;
@@ -479,95 +507,144 @@ export default function RailwayApprovalsPage() {
 
   return (
   <PageFrame>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 animate-fadeIn">
-        <div className="shrink-0">
-          <h2 className="text-[18px] font-bold text-slate-800 sm:text-[20px]">
-            Railway Approval Queue
-          </h2>
-          <p className="text-[12px] text-slate-500">
-            {isAdminProxy
-              ? "Review and approve loading records on behalf of railway departments when required."
-              : "Review completed loading records and grant railway approvals. Railway Commercial and C&W review in parallel once Operations sends a rake to both."}
-          </p>
-        </div>
-
-        {isAdminProxy ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-            <p className="text-sm font-semibold text-amber-900">Administrator proxy mode</p>
-            <p className="mt-1 text-[13px] text-amber-800">
-              All approval stages appear in one table. Use the <strong>Review</strong> button in the
-              active column to act on behalf of Railway Operations, Commercial, C&amp;W, or NMDC.
-              Each decision is recorded as admin acting on behalf of that department.
-            </p>
-          </div>
-        ) : null}
-
+      <div className="flex min-h-0 flex-1 flex-col gap-4 animate-fadeIn">
         {approvalError ? (
-          <p className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">
+          <p className="shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">
             {approvalError}
           </p>
         ) : null}
 
         {message ? (
-          <p className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700">
+          <p className="shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700">
             {message}
           </p>
         ) : null}
 
+        <PostLoadingSummaryCards counts={summaryCounts} />
+
+        <PostLoadingFilterBar
+          {...columnFilters.filterRowProps}
+          rows={visibleQueueItems}
+        />
+
         <DataTablePanel
           className="min-h-0 flex-1"
           footer={
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={refreshQueue}
                 disabled={approvalStatus === "loading"}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-[13px] font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-60"
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-[12px] font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-60"
               >
                 <RefreshCw className={`h-4 w-4 ${approvalStatus === "loading" ? "animate-spin" : ""}`} />
                 Refresh
               </button>
+              <div className="flex flex-wrap items-center gap-4 text-[12px] font-semibold text-slate-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-600">
+                    ✓
+                  </span>
+                  Completed
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-sky-200 bg-sky-50 text-sky-600">
+                    ◷
+                  </span>
+                  In Progress
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-600">
+                    ⏳
+                  </span>
+                  Pending
+                </span>
+              </div>
+              </div>
               {queueItems.length > 0 ? <Pagination embedded {...paginationProps} /> : null}
             </div>
           }
         >
-            <table className={`${ADMIN_DATA_TABLE_CLASS} w-full min-w-[960px]`}>
-              <thead className={STICKY_TABLE_HEAD_CLASS}>
-                <tr className="border-b border-slate-200 bg-white">
-                  <th className="px-5 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">
+            <table className={`${ADMIN_DATA_TABLE_CLASS} w-full min-w-[1280px]`}>
+              <thead className={POST_LOADING_TABLE_HEAD_CLASS}>
+                <tr className="border-b border-[#0b2d6b] bg-[#0f3d8c] text-white">
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
+                    #
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
                     Rake Number
                   </th>
-                  {STAGE_COLUMNS.map((col) => (
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
+                    F-Note
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
+                    Placement Time
+                  </th>
+                  <th
+                    colSpan={POST_LOADING_STAGE_COLUMNS.length}
+                    className="border-b border-white/15 px-4 py-2 text-center text-[11px] font-bold uppercase tracking-wide text-white"
+                  >
+                    Approval Stages (Current Holder &amp; Status)
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
+                    Current Holder
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
+                    Overall Status
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
+                    Last Status Change
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-center text-[11px] font-bold uppercase tracking-wide text-white/90"
+                  >
+                    Actions
+                  </th>
+                </tr>
+                <tr className="border-b border-[#0b2d6b] bg-[#15408f] text-white">
+                  {POST_LOADING_STAGE_COLUMNS.map((col) => (
                     <th
                       key={col.id}
-                      className="px-5 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400"
+                      className="px-4 py-2.5 text-left text-[11px] font-bold uppercase tracking-wide text-white/90"
                     >
                       {col.label}
                     </th>
                   ))}
-                  <th className="px-5 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">
-                    NMDC Check
-                  </th>
-                  <th className="px-5 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-slate-400">
-                    Overall Status
-                  </th>
                 </tr>
-                <ColumnFilterRow
-                  {...columnFilters.filterRowProps}
-                  rows={visibleQueueItems}
-                  cellClassName="px-5 py-2"
-                />
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 bg-white">
                 {approvalStatus === "loading" && queueItems.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-5 py-12 text-center text-sm text-slate-500">
+                    <td colSpan={QUEUE_TABLE_COL_SPAN} className="px-5 py-12 text-center text-sm text-slate-500">
                       Loading railway approvals...
                     </td>
                   </tr>
                 ) : queueItems.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-5 py-12 text-center text-sm text-slate-500">
+                    <td colSpan={QUEUE_TABLE_COL_SPAN} className="px-5 py-12 text-center text-sm text-slate-500">
                       {visibleQueueItems.length > 0
                         ? "No approvals match your search or column filters."
                         : focusedLoadingId
@@ -576,24 +653,46 @@ export default function RailwayApprovalsPage() {
                     </td>
                   </tr>
                 ) : (
-                  pagedQueueItems.map((approval) => {
+                  pagedQueueItems.map((approval, index) => {
                     const rowActive = rowIsActionableForUser(approval, {
                       ownDepartment,
                       isAdminProxy,
                     });
+                    const loading = loadingById[approval.loadingId];
                     const overallStatus = getOverallStatusMessage(approval);
+                    const overallTone = getPostLoadingOverallStatusTone(approval);
+                    const holder = getPostLoadingCurrentHolder(approval);
+                    const pendingDept = getPendingDepartmentForApproval(approval);
+                    const canRowReview =
+                      pendingDept &&
+                      canUserReviewDepartment(approval, pendingDept, {
+                        userDepartment: ownDepartment,
+                        isAdminProxy,
+                      });
+                    const rowNumber =
+                      (paginationProps.currentPage - 1) * paginationProps.pageSize + index + 1;
+
                     return (
                       <tr
                         key={approval.id}
                         className={`transition-colors ${
-                          rowActive ? "bg-blue-50/50 hover:bg-blue-50/70" : "hover:bg-slate-50/60"
+                          rowActive ? "bg-sky-50/40 hover:bg-sky-50/70" : "odd:bg-slate-50/40 hover:bg-slate-50"
                         }`}
                       >
-                        <td className="whitespace-nowrap px-5 py-4 text-[14px] font-bold text-[#2563eb]">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] font-semibold text-slate-600">
+                          {rowNumber}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[14px] font-bold text-[#1d4ed8]">
                           {approval.rakeNumber}
                         </td>
-                        {STAGE_COLUMNS.map((col) => (
-                          <td key={col.id} className="px-5 py-4 align-middle">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-slate-700">
+                          {loading?.fNote || approval.fNote || "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-slate-700">
+                          {formatDateTimeForTable(loading?.placementTime || approval.placementTime)}
+                        </td>
+                        {POST_LOADING_STAGE_COLUMNS.map((col) => (
+                          <td key={col.id} className="px-4 py-3.5 align-top">
                             <RailwayApprovalStageCell
                               approval={approval}
                               department={col.id}
@@ -604,27 +703,56 @@ export default function RailwayApprovalsPage() {
                             />
                           </td>
                         ))}
-                        <td className="px-5 py-4 align-middle">
-                          <RailwayApprovalStageCell
-                            approval={approval}
-                            department={APPROVAL_DEPARTMENTS.NMDC}
-                            presentation={getDepartmentStepPresentation(
-                              approval,
-                              APPROVAL_DEPARTMENTS.NMDC,
-                            )}
-                            onReview={openApproval}
-                            userDepartment={ownDepartment}
-                            isAdminProxy={isAdminProxy}
-                          />
+                        <td className="px-4 py-3.5 align-middle">
+                          {holder ? (
+                            <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-800">
+                              {holder}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
                         </td>
-                        <td
-                          className={`px-5 py-4 text-[13px] font-medium ${
-                            overallStatus === "Done"
-                              ? "font-semibold text-emerald-700"
-                              : "text-slate-700"
-                          }`}
-                        >
-                          {overallStatus}
+                        <td className="px-4 py-3.5 align-middle">
+                          <span
+                            className={`inline-flex max-w-[220px] rounded-full border px-2.5 py-1 text-[11px] font-bold leading-snug ${
+                              OVERALL_STATUS_PILL_CLASS[overallTone] ?? OVERALL_STATUS_PILL_CLASS.default
+                            }`}
+                          >
+                            {overallStatus}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3.5 text-[13px] text-slate-600">
+                          {formatDateTimeForTable(getPostLoadingLastStatusChange(approval))}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              title="Mail – Update/notify for next action"
+                              disabled={!canRowReview}
+                              onClick={() => openRowReview(approval)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Mail className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title="History – View stage-wise timeline"
+                              onClick={() => setTrackerApproval(approval)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50"
+                            >
+                              <History className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title="View / review current step"
+                              disabled={!canRowReview}
+                              onClick={() => openRowReview(approval)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -634,6 +762,12 @@ export default function RailwayApprovalsPage() {
             </table>
         </DataTablePanel>
       </div>
+
+      <ApprovalTrackerModal
+        approval={trackerApproval}
+        isOpen={Boolean(trackerApproval)}
+        onClose={() => setTrackerApproval(null)}
+      />
 
       {selectedApproval && reviewDepartment
         ? createPortal(

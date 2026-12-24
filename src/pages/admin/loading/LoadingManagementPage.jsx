@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import {
-  uniformInputClass,
-} from "../../../components/shared/UniformUi";
 import { SortHeaderButton } from "../../../components/shared/TableSortHeader";
 import ConfirmDialog from "../../../components/shared/ConfirmDialog";
 import {
@@ -12,19 +9,16 @@ import {
   PlusIcon,
   EditIcon,
   DeleteIcon,
-  ClearIcon,
   DisableIcon,
   EnableIcon,
 } from "../../../components/icons";
 import { formatDateTimeForTable } from "../../../utils/dateUtils";
-import DateTimeInput from "../../../components/shared/DateTimeInput";
 import { useRouter } from "../../../context/RouterContext";
 import { delayPathForLoading, ROUTES } from "../../../constants/routes";
 import { LOADING_STATUS } from "../../../constants/approval";
 import { fetchApprovalRequests } from "../../../store/slices/approvalSlice";
 import { getErrorMessage } from "../../../api/apiError";
 import {
-  createLoadingRecord,
   listLoadingRecords,
   updateLoadingRecord,
 } from "../../../services/loadingManagementService";
@@ -52,6 +46,15 @@ import {
 } from "../../../components/shared/tableDensity";
 import PageFrame from "../../../components/layout/PageFrame";
 import { useColumnVisibility } from "../../../hooks/useColumnVisibility";
+import CreateRakeModal from "../../../features/rake/components/CreateRakeModal";
+import LoadingRecordEditModal from "./LoadingRecordEditModal";
+import { uniformPrimaryButtonClass } from "../../../components/shared/UniformUi";
+import RecordExportButtons from "../../../components/shared/RecordExportButtons";
+import {
+  exportRecordsToExcel,
+  exportRecordsToPdf,
+  resolveRowsForExport,
+} from "../../../utils/recordExport";
 
 const LOADING_STATUS_CODE = {
   PENDING: 5,
@@ -233,7 +236,7 @@ const LOADING_HIDDEN_COLS_KEY = "nmdc_loading_hidden_columns";
 function buildLoadingFilterColumns(approvalByLoadingId) {
   return [
     { key: "actions", type: "none", className: "sticky left-0 z-30 border-r border-slate-200/70 bg-white" },
-    { key: "rakeId", label: "Rake ID" },
+    { key: "select", type: "none", className: "w-10 px-2" },
     { key: "rakeNumber", label: "Rake Number", getValue: (row) => row.rakeNumber || "-" },
     { key: "wagonSupply", label: "Wagon Supply", getValue: (row) => row.wagonSupply || "-" },
     { key: "siding", label: "Siding", type: "select", getValue: (row) => row.siding || "-" },
@@ -321,6 +324,8 @@ export default function LoadingManagementPage() {
   const [message, setMessage] = useState("");
   const [approvalDetailId, setApprovalDetailId] = useState(null);
   const [finalSubmitTarget, setFinalSubmitTarget] = useState(null);
+  const [selectedRowIds, setSelectedRowIds] = useState(() => new Set());
+  const [createRakeOpen, setCreateRakeOpen] = useState(false);
 
   const approvalByLoadingId = useMemo(
     () => Object.fromEntries(approvalItems.map((item) => [item.loadingId, item])),
@@ -335,8 +340,6 @@ export default function LoadingManagementPage() {
   const selectedApprovalDetail = approvalDetailId
     ? approvalItems.find((item) => item.id === approvalDetailId)
     : null;
-
-  const compactInputClass = `${uniformInputClass} h-8 px-2 text-[11px]`;
 
   useEffect(() => {
     dispatch(fetchApprovalRequests());
@@ -408,6 +411,25 @@ export default function LoadingManagementPage() {
   async function reloadRows() {
     const response = await listLoadingRecords({ page_size: 1000 });
     setRows(asResults(response).map(mapApiLoading));
+  }
+
+  async function reloadRakeOptions() {
+    try {
+      const rakeResponse = await listRakes({ page_size: 1000 });
+      setRakeOptions(asResults(rakeResponse).map(mapRakeOption));
+    } catch {
+      /* keep existing rake dropdown options */
+    }
+  }
+
+  async function handleRakeCreated(result) {
+    await Promise.all([reloadRakeOptions(), reloadRows()]);
+    const rakeNumber = result?.rakeNumber?.trim();
+    setMessage(
+      rakeNumber
+        ? `Rake ${rakeNumber} created and added to the loading list.`
+        : "Rake created and added to the loading list.",
+    );
   }
 
   async function handleInlineAdjustmentSave(loadingId) {
@@ -560,6 +582,83 @@ export default function LoadingManagementPage() {
     resetKey: `${tableSearch}|${sortBy}|${sortOrder}|${columnFilters.filterKey}`,
   });
 
+  const loadingExportColumns = useMemo(
+    () =>
+      loadingFilterColumns.filter(
+        (column) => column.key !== "actions" && column.key !== "select",
+      ),
+    [loadingFilterColumns],
+  );
+
+  const pageRowIds = useMemo(() => pagedRows.map((row) => row.id), [pagedRows]);
+  const allPageSelected =
+    pageRowIds.length > 0 && pageRowIds.every((id) => selectedRowIds.has(id));
+
+  function toggleRowSelected(rowId) {
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowId)) next.delete(rowId);
+      else next.add(rowId);
+      return next;
+    });
+  }
+
+  function togglePageSelection() {
+    setSelectedRowIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        pageRowIds.forEach((id) => next.delete(id));
+      } else {
+        pageRowIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  }
+
+  const reportLoadingExportEmpty = useCallback((extraMessage) => {
+    setMessage(extraMessage || "No loading records to export. Adjust filters or select rows.");
+  }, []);
+
+  const handleExportLoadingPdf = useCallback(
+    (rows) => {
+      const payload = rows?.length ? rows : resolveRowsForExport(sortedRows, selectedRowIds);
+      if (!payload.length) {
+        reportLoadingExportEmpty();
+        return;
+      }
+      const title =
+        payload.length === 1 && payload[0]?.rakeNumber
+          ? `Loading — ${payload[0].rakeNumber}`
+          : `Loading Records (${payload.length})`;
+      const opened = exportRecordsToPdf({
+        rows: payload,
+        columns: loadingExportColumns,
+        title,
+        onEmpty: reportLoadingExportEmpty,
+      });
+      if (opened) setMessage(`PDF export opened for ${payload.length} record(s).`);
+    },
+    [loadingExportColumns, reportLoadingExportEmpty, selectedRowIds, sortedRows],
+  );
+
+  const handleExportLoadingExcel = useCallback(
+    (rows) => {
+      const payload = rows?.length ? rows : resolveRowsForExport(sortedRows, selectedRowIds);
+      if (
+        !exportRecordsToExcel({
+          rows: payload,
+          columns: loadingExportColumns,
+          filename: "Loading_Management",
+          onEmpty: reportLoadingExportEmpty,
+        })
+      ) {
+        return;
+      }
+      setMessage(`Excel file downloaded (${payload.length} record(s)).`);
+    },
+    [loadingExportColumns, reportLoadingExportEmpty, selectedRowIds, sortedRows],
+  );
+
   function handleSort(field) {
     if (sortBy === field) {
       setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
@@ -639,6 +738,10 @@ export default function LoadingManagementPage() {
       return;
     }
 
+    if (inlineActionMode !== "edit") {
+      return;
+    }
+
     const existingRow =
       inlineActionMode === "edit"
         ? rows.find((item) => item.id === activeInlineId)
@@ -652,24 +755,10 @@ export default function LoadingManagementPage() {
     setSaving(true);
     try {
       const fields = loadingFieldsFromForm(inlineForm);
-      if (inlineActionMode === "edit") {
-        await updateLoadingRecord(activeInlineId, fields);
-      } else {
-        await createLoadingRecord({
-          ...fields,
-          rake: Number(inlineForm.rakeId),
-          status: LOADING_STATUS_CODE.IN_PROGRESS,
-          is_submitted: false,
-          is_disabled: false,
-        });
-      }
+      await updateLoadingRecord(activeInlineId, fields);
       await reloadRows();
       clearInlineForm();
-      setMessage(
-        inlineActionMode === "edit"
-          ? "Loading row updated successfully."
-          : "Loading row added successfully.",
-      );
+      setMessage("Loading row updated successfully.");
     } catch (error) {
       setMessage(getErrorMessage(error, "Unable to save loading row."));
     } finally {
@@ -776,9 +865,6 @@ export default function LoadingManagementPage() {
 
   const isInlineAdjustmentMode = inlineActionMode === "adjust";
   const isInlineEditMode = inlineActionMode === "edit";
-  const isInlineAddMode = inlineActionMode === "add";
-  const areMainFieldsEditable = !isInlineAdjustmentMode;
-  const areAdjustmentFieldsEditable = isInlineAdjustmentMode || isInlineAddMode;
 
   const adjustmentMissing =
     !String(inlineForm.overloadedWagons || "").trim() &&
@@ -788,17 +874,11 @@ export default function LoadingManagementPage() {
     ? adjustmentMissing || !activeInlineId
     : requiredInlineMissing || (isInlineEditMode && !activeInlineId));
 
-  const inlineSaveLabel = isInlineAdjustmentMode
-    ? "Save Adjustment"
-    : isInlineEditMode
-      ? "Save Edit"
-      : "Add Loading";
+  const inlineSaveLabel = isInlineAdjustmentMode ? "Save Adjustment" : "Save changes";
 
-  const inlineStatusLabel = isInlineAdjustmentMode
-    ? "Adjusting"
-    : isInlineEditMode
-      ? "Editing"
-      : "Draft";
+  const editModalOpen = Boolean(activeInlineId) && (isInlineEditMode || isInlineAdjustmentMode);
+  const editModalRakeNumber =
+    rows.find((item) => item.id === activeInlineId)?.rakeNumber || inlineForm.rakeNumber;
 
   return (
     <PageFrame>
@@ -806,7 +886,8 @@ export default function LoadingManagementPage() {
         <div className="shrink-0">
           <h2 className="text-[18px] font-bold text-slate-800 sm:text-[20px]">Loading Management</h2>
           <p className="text-[12px] text-slate-500">
-            Update loading operations using an inline worksheet aligned with the Rake Management workflow.
+            Track loading operations per rake. Use Add Rake to register a new rake and loading row; edit rows from
+            the actions menu.
           </p>
         </div>
 
@@ -853,7 +934,21 @@ export default function LoadingManagementPage() {
           </div>
         )}
 
-        <div className="flex shrink-0 items-center justify-end gap-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
+          <RecordExportButtons
+            selectedCount={selectedRowIds.size}
+            disabled={sortedRows.length === 0}
+            onExportPdf={() => handleExportLoadingPdf()}
+            onExportExcel={() => handleExportLoadingExcel()}
+          />
+          <button
+            type="button"
+            onClick={() => setCreateRakeOpen(true)}
+            className={`${uniformPrimaryButtonClass} inline-flex h-9 items-center gap-2 px-3 text-[12px]`}
+          >
+            <PlusIcon className="h-4 w-4" />
+            Add Rake
+          </button>
           <ColumnSettingsMenu {...columnVisibility.menuProps} />
         </div>
         <style>{columnVisibility.css}</style>
@@ -868,6 +963,7 @@ export default function LoadingManagementPage() {
           >
               <colgroup>
                 <col className="w-[4.25rem]" />
+                <col className="w-10" />
                 <col />
                 <col />
                 <col />
@@ -891,8 +987,14 @@ export default function LoadingManagementPage() {
               <thead className={STICKY_TABLE_HEAD_CLASS}>
                 <tr className="border-b border-slate-100 bg-slate-50/60">
                   <th className={ADMIN_TABLE_STICKY_ACTIONS_TH}>Actions</th>
-                  <th className="px-5 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
-                    <SortHeaderButton label="Rake ID" field="rakeId" sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
+                  <th className="w-10 px-2 py-3.5">
+                    <input
+                      type="checkbox"
+                      checked={allPageSelected}
+                      onChange={togglePageSelection}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      aria-label="Select all rows on this page"
+                    />
                   </th>
                   <th className="px-5 py-3.5 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">
                     <SortHeaderButton label="Rake Number" field="rakeNumber" sortBy={sortBy} sortOrder={sortOrder} onSort={handleSort} />
@@ -958,257 +1060,9 @@ export default function LoadingManagementPage() {
                 <ColumnFilterRow {...columnFilters.filterRowProps} rows={rows} />
               </thead>
               <tbody className="divide-y divide-slate-100">
-                <tr data-write className="bg-blue-50/50 align-top [&>td]:py-4">
-                  <td className={`${ADMIN_TABLE_STICKY_ACTIONS_TD} bg-blue-50`}>
-                    <div className="flex flex-col items-center gap-2">
-                      {inlineActionMode !== "add" ? (
-                        <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-slate-500">
-                          {inlineActionMode === "edit"
-                            ? `Editing ${rows.find((item) => item.id === activeInlineId)?.rakeNumber || ""}`
-                            : `Adjusting ${rows.find((item) => item.id === activeInlineId)?.rakeNumber || ""}`}
-                        </span>
-                      ) : null}
-                      <div className="flex items-center justify-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleInlineSave}
-                          disabled={inlineSaveDisabled}
-                          className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-white transition-colors ${
-                            inlineSaveDisabled
-                              ? "cursor-not-allowed bg-slate-300"
-                              : "bg-blue-600 hover:bg-blue-700"
-                          }`}
-                          aria-label={inlineSaveLabel}
-                          title={inlineSaveLabel}
-                        >
-                          <PlusIcon className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={clearInlineForm}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-300 text-slate-600 transition-colors hover:bg-slate-100"
-                          aria-label="Clear form"
-                          title="Clear form"
-                        >
-                          <ClearIcon />
-                        </button>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3">
-                    <select
-                      value={inlineForm.rakeId}
-                      onChange={(event) => {
-                        const match = rakeOptions.find(
-                          (item) => String(item.id) === String(event.target.value),
-                        );
-                        applyRakeSelection(match || null);
-                      }}
-                      className={compactInputClass}
-                      disabled={!isInlineAddMode}
-                    >
-                      <option value="">Select rake</option>
-                      {rakeOptions.map((option) => (
-                        <option key={option.id} value={String(option.id)}>
-                          {option.rakeNumber || `Rake ${option.id}`}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.rakeNumber}
-                      placeholder="Rake Number"
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.wagonSupply}
-                      placeholder="Type/Count"
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.siding}
-                      placeholder="Siding"
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.route}
-                      placeholder="Route"
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.customer}
-                      placeholder="Customer"
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.destination}
-                      placeholder="Destination"
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.fNote}
-                      placeholder="F-Note"
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <DateTimeInput
-                      value={inlineForm.placementTime}
-                      onChange={(next) => updateInline("placementTime", next)}
-                      className={compactInputClass}
-                      disabled={!areMainFieldsEditable}
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <DateTimeInput
-                      value={inlineForm.offerTime}
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      readOnly
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="text"
-                      value={inlineForm.operatorFtp}
-                      onChange={(event) => updateInline("operatorFtp", event.target.value)}
-                      placeholder="Operator FTP"
-                      className={compactInputClass}
-                      disabled={!areMainFieldsEditable}
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={inlineForm.wagonSick}
-                      onChange={(event) => updateInline("wagonSick", event.target.value)}
-                      placeholder="0"
-                      className={compactInputClass}
-                      disabled={!areMainFieldsEditable}
-                    />
-                  </td>
-                  <td className="px-5 py-3 hidden xl:table-cell">
-                    <select
-                      value={inlineForm.manualLoadingTrack}
-                      onChange={(event) => updateInline("manualLoadingTrack", event.target.value)}
-                      className={compactInputClass}
-                      disabled={!areMainFieldsEditable}
-                      title="Used in Rake Incentive report for manual R3/R4 loading counts"
-                    >
-                      {manualLoadingTrackOptions.map((option) => (
-                        <option key={option.value || "none"} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="number"
-                      value={inlineForm.tonnage}
-                      onChange={(event) => updateInline("tonnage", event.target.value)}
-                      placeholder="Tonnage"
-                      className={compactInputClass}
-                      disabled={!areMainFieldsEditable}
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <select
-                      value={inlineForm.stockpile}
-                      onChange={(event) => updateInline("stockpile", event.target.value)}
-                      className={compactInputClass}
-                      disabled={!areMainFieldsEditable}
-                    >
-                      <option value="">Select stockpile</option>
-                      {stockpileOptions.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-5 py-3">
-                    <DateTimeInput
-                      value={inlineForm.completionTime}
-                      onChange={(next) => updateInline("completionTime", next)}
-                      className={compactInputClass}
-                      disabled={!areMainFieldsEditable}
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <DateTimeInput
-                      value={inlineForm.clearanceTime}
-                      readOnly
-                      className={`${compactInputClass} cursor-not-allowed bg-slate-100 text-slate-500`}
-                      title="Track clearance is recorded during Railway Operations approval"
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="number"
-                      value={inlineForm.overloadedWagons}
-                      onChange={(event) => updateInline("overloadedWagons", event.target.value)}
-                      placeholder="Wagons"
-                      className={compactInputClass}
-                      disabled={!areAdjustmentFieldsEditable}
-                    />
-                  </td>
-                  <td className="px-5 py-3">
-                    <input
-                      type="number"
-                      step="any"
-                      value={inlineForm.weightRemoved}
-                      onChange={(event) => updateInline("weightRemoved", event.target.value)}
-                      placeholder="Weight"
-                      className={compactInputClass}
-                      disabled={!areAdjustmentFieldsEditable}
-                    />
-                  </td>
-                  <td className="bg-blue-50 px-5 py-4">
-                    <div className="flex min-h-[36px] items-center">
-                      <span className="text-[11px] text-slate-400">—</span>
-                    </div>
-                  </td>
-                  <td className="bg-blue-50 px-5 py-4">
-                    <div className="flex min-h-[36px] items-center">
-                      <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1 text-[11px] font-semibold text-blue-700">
-                        {inlineStatusLabel}
-                      </span>
-                    </div>
-                  </td>
-                </tr>
-
                 {sortedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={21} className="px-5 py-12 text-center">
+                    <td colSpan={22} className="px-5 py-12 text-center">
                       <div className="flex flex-col items-center gap-2">
                         <svg
                           width="40"
@@ -1298,13 +1152,31 @@ export default function LoadingManagementPage() {
                                     tone: "default",
                                   }
                                 : null,
+                              {
+                                id: "export-pdf",
+                                label: "Export PDF",
+                                onClick: () => handleExportLoadingPdf([row]),
+                              },
+                              {
+                                id: "export-excel",
+                                label: "Export Excel",
+                                onClick: () => handleExportLoadingExcel([row]),
+                              },
                             ].filter(Boolean)}
                           />
                         </td>
-                        <td className="px-5 py-4">
-                          <span className="text-[13px] font-semibold text-blue-600">{row.rakeId}</span>
+                        <td className="w-10 px-2 py-4">
+                          <input
+                            type="checkbox"
+                            checked={selectedRowIds.has(row.id)}
+                            onChange={() => toggleRowSelected(row.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            aria-label={`Select loading row ${row.rakeNumber || row.id}`}
+                          />
                         </td>
-                        <td className="px-5 py-4 text-[13px] text-slate-700">{row.rakeNumber || "-"}</td>
+                        <td className="px-5 py-4 text-[13px] font-semibold text-blue-600">
+                          {row.rakeNumber || "-"}
+                        </td>
                         <td className="px-5 py-4 text-[13px] text-slate-700">{row.wagonSupply || "-"}</td>
                         <td className="px-5 py-4 text-[13px] text-slate-700">{row.siding || "-"}</td>
                         <td className="px-5 py-4 text-[13px] text-slate-700">{row.route || "-"}</td>
@@ -1395,6 +1267,28 @@ export default function LoadingManagementPage() {
         approval={selectedApprovalDetail}
         isOpen={Boolean(selectedApprovalDetail)}
         onClose={() => setApprovalDetailId(null)}
+      />
+
+      <LoadingRecordEditModal
+        isOpen={editModalOpen}
+        mode={inlineActionMode}
+        rakeNumber={editModalRakeNumber}
+        inlineForm={inlineForm}
+        stockpileOptions={stockpileOptions}
+        manualLoadingTrackOptions={manualLoadingTrackOptions}
+        saving={saving}
+        saveDisabled={inlineSaveDisabled}
+        saveLabel={inlineSaveLabel}
+        onClose={clearInlineForm}
+        onSave={handleInlineSave}
+        onFieldChange={updateInline}
+      />
+
+      <CreateRakeModal
+        isOpen={createRakeOpen}
+        onClose={() => setCreateRakeOpen(false)}
+        onCreated={handleRakeCreated}
+        provisionLoadingRow
       />
     </PageFrame>
   );

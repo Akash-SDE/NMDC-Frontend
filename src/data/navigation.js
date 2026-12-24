@@ -24,11 +24,6 @@ const adminSidebarSections = [
         icon: "demand",
       },
       {
-        id: "rake-management",
-        label: "Rake Management",
-        icon: "rake",
-      },
-      {
         id: "loading-management",
         label: "Load Management",
         icon: "loading",
@@ -40,7 +35,7 @@ const adminSidebarSections = [
       },
       {
         id: "railway-approvals",
-        label: "Post-Loading",
+        label: "Post Loading Management",
         icon: "rake",
       },
       {

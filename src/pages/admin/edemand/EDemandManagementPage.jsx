@@ -48,6 +48,13 @@ import {
   eDemandToForm,
   getEDemandStatusMeta,
 } from "../../../features/edemand/utils/edemandMappers";
+import { EDEMAND_EXPORT_COLUMNS } from "../../../features/edemand/utils/edemandExportColumns";
+import RecordExportButtons from "../../../components/shared/RecordExportButtons";
+import {
+  exportRecordsToExcel,
+  exportRecordsToPdf,
+  resolveRowsForExport,
+} from "../../../utils/recordExport";
 
 const LIST_TAB = {
   ALL: "all",
@@ -395,6 +402,42 @@ export default function EDemandManagementPage() {
     });
   }
 
+  function reportExportEmpty(extraMessage) {
+    setMessage(extraMessage || "No E-Demand records to export. Adjust filters or select rows.");
+  }
+
+  function handleExportDemandsPdf(rows) {
+    const payload = rows?.length ? rows : resolveRowsForExport(demandRows, selectedRowIds);
+    if (!payload.length) {
+      reportExportEmpty();
+      return;
+    }
+    const title =
+      payload.length === 1 && payload[0]?.fNote
+        ? `E-Demand ${payload[0].fNote}`
+        : `E-Demand Records (${payload.length})`;
+    const opened = exportRecordsToPdf({
+      rows: payload,
+      columns: EDEMAND_EXPORT_COLUMNS,
+      title,
+      onEmpty: reportExportEmpty,
+    });
+    if (opened) setMessage(`PDF export opened for ${payload.length} record(s).`);
+  }
+
+  function handleExportDemandsExcel(rows) {
+    const payload = rows?.length ? rows : resolveRowsForExport(demandRows, selectedRowIds);
+    if (!exportRecordsToExcel({
+      rows: payload,
+      columns: EDEMAND_EXPORT_COLUMNS,
+      filename: "E_Demand",
+      onEmpty: reportExportEmpty,
+    })) {
+      return;
+    }
+    setMessage(`Excel file downloaded (${payload.length} record(s)).`);
+  }
+
   const messageBanner = message ? (
     <p className="shrink-0 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700">
       {message}
@@ -644,6 +687,12 @@ export default function EDemandManagementPage() {
                     <RefreshCw size={15} className={demandsLoading ? "animate-spin" : ""} />
                     Refresh
                   </button>
+                  <RecordExportButtons
+                    selectedCount={selectedRowIds.size}
+                    disabled={demandsLoading || demandRows.length === 0}
+                    onExportPdf={() => handleExportDemandsPdf()}
+                    onExportExcel={() => handleExportDemandsExcel()}
+                  />
                 </div>
 
                 <DataTablePanel
@@ -781,6 +830,16 @@ export default function EDemandManagementPage() {
                                 <RowActionsMenu
                                   primary={null}
                                   items={[
+                                    {
+                                      id: "export-pdf",
+                                      label: "Export PDF",
+                                      onClick: () => handleExportDemandsPdf([row]),
+                                    },
+                                    {
+                                      id: "export-excel",
+                                      label: "Export Excel",
+                                      onClick: () => handleExportDemandsExcel([row]),
+                                    },
                                     {
                                       id: "delete",
                                       label: "Delete",

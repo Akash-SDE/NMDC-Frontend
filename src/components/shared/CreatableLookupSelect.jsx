@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, Loader2, Plus, Search } from "lucide-react";
+
+const PANEL_Z_INDEX = 300;
 
 /**
  * Searchable select for master-data lookups ({ id, label }).
@@ -50,6 +53,17 @@ export default function CreatableLookupSelect({
 
   const listCount = filtered.length + (showCreate ? 1 : 0);
 
+  const measurePanel = useCallback(() => {
+    const el = wrapperRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return {
+      top: rect.bottom + 4,
+      left: rect.left,
+      width: Math.max(rect.width, 220),
+    };
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return undefined;
     const close = (event) => {
@@ -57,23 +71,25 @@ export default function CreatableLookupSelect({
         setIsOpen(false);
       }
     };
-    const closeOnScroll = (event) => {
-      if (!panelRef.current?.contains(event.target)) setIsOpen(false);
+    const syncPosition = () => {
+      const next = measurePanel();
+      if (next) setPanelStyle(next);
     };
     document.addEventListener("mousedown", close);
-    window.addEventListener("scroll", closeOnScroll, true);
-    window.addEventListener("resize", closeOnScroll);
+    window.addEventListener("scroll", syncPosition, true);
+    window.addEventListener("resize", syncPosition);
     return () => {
       document.removeEventListener("mousedown", close);
-      window.removeEventListener("scroll", closeOnScroll, true);
-      window.removeEventListener("resize", closeOnScroll);
+      window.removeEventListener("scroll", syncPosition, true);
+      window.removeEventListener("resize", syncPosition);
     };
-  }, [isOpen]);
+  }, [isOpen, measurePanel]);
 
   function open() {
     if (disabled || creating || isOpen) return;
-    const rect = wrapperRef.current.getBoundingClientRect();
-    setPanelStyle({ top: rect.bottom + 4, left: rect.left, width: Math.max(rect.width, 220) });
+    const next = measurePanel();
+    if (!next) return;
+    setPanelStyle(next);
     setQuery(selectedOption?.label ?? "");
     setActiveIndex(0);
     setIsOpen(true);
@@ -153,67 +169,72 @@ export default function CreatableLookupSelect({
         </span>
       </button>
 
-      {isOpen && panelStyle ? (
-        <div
-          ref={panelRef}
-          style={panelStyle}
-          className="fixed z-[200] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
-        >
-          <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
-            <Search size={14} className="shrink-0 text-slate-400" />
-            <input
-              ref={inputRef}
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setActiveIndex(0);
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder="Search or type new…"
-              className="w-full bg-transparent text-[12px] text-slate-700 outline-none"
-            />
-          </div>
-          <div role="listbox" className="max-h-56 overflow-y-auto">
-            {showCreate ? (
-              <button
-                type="button"
-                onMouseEnter={() => setActiveIndex(0)}
-                onClick={handleCreate}
-                disabled={creating}
-                className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] font-semibold text-emerald-700 ${
-                  activeIndex === 0 ? "bg-emerald-50" : "hover:bg-slate-50"
-                }`}
-              >
-                <Plus size={14} />
-                Add &quot;{trimmedQuery}&quot;
-              </button>
-            ) : null}
-            {filtered.length === 0 && !showCreate ? (
-              <p className="px-3 py-2.5 text-[12px] text-slate-400">No matches</p>
-            ) : (
-              filtered.map((option, index) => {
-                const rowIndex = showCreate ? index + 1 : index;
-                return (
+      {isOpen && panelStyle
+        ? createPortal(
+            <div
+              ref={panelRef}
+              style={{ ...panelStyle, zIndex: PANEL_Z_INDEX }}
+              className="fixed overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
+            >
+              <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
+                <Search size={14} className="shrink-0 text-slate-400" />
+                <input
+                  ref={inputRef}
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setActiveIndex(0);
+                  }}
+                  onKeyDown={handleKeyDown}
+                  placeholder="Search or type new…"
+                  className="w-full bg-transparent text-[12px] text-slate-700 outline-none"
+                />
+              </div>
+              <div role="listbox" className="max-h-56 overflow-y-auto">
+                {showCreate ? (
                   <button
-                    key={option.id}
                     type="button"
-                    role="option"
-                    aria-selected={String(option.id) === String(value)}
-                    onMouseEnter={() => setActiveIndex(rowIndex)}
-                    onClick={() => selectId(option.id)}
-                    className={`flex w-full items-center justify-between px-3 py-2 text-left text-[12px] ${
-                      rowIndex === activeIndex ? "bg-slate-100" : ""
-                    } ${String(option.id) === String(value) ? "font-semibold text-slate-800" : "text-slate-700"}`}
+                    onMouseEnter={() => setActiveIndex(0)}
+                    onClick={handleCreate}
+                    disabled={creating}
+                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] font-semibold text-emerald-700 ${
+                      activeIndex === 0 ? "bg-emerald-50" : "hover:bg-slate-50"
+                    }`}
                   >
-                    <span className="truncate">{option.label}</span>
-                    {String(option.id) === String(value) ? <Check size={14} className="text-blue-600" /> : null}
+                    <Plus size={14} />
+                    Add &quot;{trimmedQuery}&quot;
                   </button>
-                );
-              })
-            )}
-          </div>
-        </div>
-      ) : null}
+                ) : null}
+                {filtered.length === 0 && !showCreate ? (
+                  <p className="px-3 py-2.5 text-[12px] text-slate-400">No matches</p>
+                ) : (
+                  filtered.map((option, index) => {
+                    const rowIndex = showCreate ? index + 1 : index;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="option"
+                        aria-selected={String(option.id) === String(value)}
+                        onMouseEnter={() => setActiveIndex(rowIndex)}
+                        onClick={() => selectId(option.id)}
+                        className={`flex w-full items-center justify-between px-3 py-2 text-left text-[12px] ${
+                          rowIndex === activeIndex ? "bg-slate-100" : ""
+                        } ${String(option.id) === String(value) ? "font-semibold text-slate-800" : "text-slate-700"}`}
+                      >
+                        <span className="truncate">{option.label}</span>
+                        {String(option.id) === String(value) ? (
+                          <Check size={14} className="text-blue-600" />
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
